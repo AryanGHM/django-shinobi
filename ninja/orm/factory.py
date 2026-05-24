@@ -1,11 +1,26 @@
 import itertools
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple, Type, Union, cast
+from typing import (
+    Any,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    Union,
+    cast,
+    get_args,
+    get_origin,
+)
 
 from django.db.models import Field as DjangoField
 from django.db.models import ManyToManyRel, ManyToOneRel, Model
 from pydantic import create_model as create_pydantic_model
+from pydantic.fields import FieldInfo
 
 from ninja.errors import ConfigError
+from ninja.expand import ExpandField
 from ninja.orm.fields import get_field_property_accessors, get_schema_field
 from ninja.schema import Schema
 
@@ -70,11 +85,20 @@ class SchemaFactory:
             )
             definitions[field_name] = (python_type, field_info)
 
+        expand_fields: Dict[str, Type[Schema]] = {}
         if custom_fields:
             for fld_name, python_type, field_info in custom_fields:
-                # if not isinstance(field_info, FieldInfo):
-                #     field_info = Field(field_info)
-                definitions[fld_name] = (python_type, field_info)
+                origin = get_origin(python_type)
+                if origin is ExpandField:
+                    args = get_args(python_type)
+                    inner_type = args[0]
+                    expand_fields[fld_name] = inner_type
+                    definitions[fld_name] = (
+                        Optional[inner_type],
+                        FieldInfo(default=None),
+                    )
+                else:
+                    definitions[fld_name] = (python_type, field_info)
 
         if name in self.schema_names:
             name = self._get_unique_name(name)
@@ -97,6 +121,9 @@ class SchemaFactory:
         # **field_definitions: Any,
         self.schemas[key] = schema
         self.schema_names.add(name)
+
+        if expand_fields:
+            schema._expand_fields = expand_fields  # type: ignore[attr-defined]
 
         # Create aliases for any foreign keys
         if depth == 0:

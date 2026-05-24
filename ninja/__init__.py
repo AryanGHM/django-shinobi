@@ -5,6 +5,7 @@ __version__ = "1.4.2"
 
 from pydantic import Field
 
+from ninja.expand import ExpandField
 from ninja.files import UploadedFile
 from ninja.filter_schema import FilterSchema
 from ninja.main import NinjaAPI
@@ -29,7 +30,7 @@ from ninja.params import (
 )
 from ninja.patch_dict import PatchDict
 from ninja.router import Router
-from ninja.schema import Schema
+from ninja.schema import ExpandSchema, Schema
 
 __all__ = [
     "Field",
@@ -52,6 +53,8 @@ __all__ = [
     "Router",
     "P",
     "Schema",
+    "ExpandField",
+    "ExpandSchema",
     "ModelSchema",
     "FilterSchema",
     "Swagger",

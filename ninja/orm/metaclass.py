@@ -1,10 +1,21 @@
 import warnings
-from typing import Any, List, Optional, Union, no_type_check
+from typing import (
+    Any,
+    Dict,
+    List,
+    Optional,
+    Type,
+    Union,
+    get_args,
+    get_origin,
+    no_type_check,
+)
 
 from django.db.models import Model as DjangoModel
 from pydantic.dataclasses import dataclass
 
 from ninja.errors import ConfigError
+from ninja.expand import ExpandField
 from ninja.orm.factory import create_schema
 from ninja.schema import ResolverMetaclass, Schema
 from ninja.utils import get_annotations
@@ -75,6 +86,23 @@ class ModelSchemaMetaclass(ResolverMetaclass):
         namespace: dict,
         **kwargs,
     ):
+        # Before pydantic processes the class, replace ExpandField[T] annotations
+        # with Optional[T] in the namespace so pydantic can build a schema.
+        annotations = dict(get_annotations(namespace) or {})
+        expand_annotations: Dict[str, Type] = {}
+        for attr_name, attr_type in list(annotations.items()):
+            if attr_name.startswith("_"):
+                continue
+            origin = get_origin(attr_type)
+            if origin is ExpandField:
+                args = get_args(attr_type)
+                inner_type = args[0]
+                expand_annotations[attr_name] = inner_type
+                annotations[attr_name] = Optional[inner_type]
+
+        # Write modified annotations back to namespace so pydantic sees them
+        namespace["__annotations__"] = annotations
+
         cls = super().__new__(
             mcs,
             name,
@@ -92,11 +120,14 @@ class ModelSchemaMetaclass(ResolverMetaclass):
 
                 custom_fields = []
                 annotations = get_annotations(namespace)
-                for attr_name, type in annotations.items():
+                for attr_name, attr_type in annotations.items():
                     if attr_name.startswith("_"):
                         continue
                     default = namespace.get(attr_name, ...)
-                    custom_fields.append((attr_name, type, default))
+                    # Reconstruct ExpandField[T] for the factory to detect
+                    if attr_name in expand_annotations:
+                        attr_type = ExpandField[expand_annotations[attr_name]]  # type: ignore[valid-type]
+                    custom_fields.append((attr_name, attr_type, default))
 
                 # # cls.__doc__ = namespace.get("__doc__", config.model.__doc__)
                 # cls.__fields__ = {}  # forcing pydantic recreate

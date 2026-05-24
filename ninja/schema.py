@@ -57,7 +57,7 @@ from ninja.utils import get_annotations
 pydantic_version = list(map(int, pydantic.VERSION.split(".")[:2]))
 assert pydantic_version >= [2, 0], "Pydantic 2.0+ required"
 
-__all__ = ["BaseModel", "Field", "validator", "DjangoGetter", "Schema"]
+__all__ = ["BaseModel", "Field", "validator", "DjangoGetter", "Schema", "ExpandSchema"]
 
 S = TypeVar("S", bound="Schema")
 
@@ -73,6 +73,16 @@ class DjangoGetter:
     def __getattr__(self, key: str) -> Any:
         # if key.startswith("__pydantic"):
         #     return getattr(self._obj, key)
+
+        # If this field is expandable but expansion wasn't requested, skip resolution
+        # we could also setup some attributes on __init__ to make these conditions cleaner
+        expand_fields = getattr(self._schema_cls, "_expand_fields", None)
+        if expand_fields and key in expand_fields:
+            request = self._context.get("request") if self._context else None
+            if request is not None:
+                requested = getattr(request, "_expand_fields", None)
+                if requested is not None and key not in requested:
+                    return None
 
         resolver = self._schema_cls._ninja_resolvers.get(key)
         if resolver:
@@ -376,3 +386,37 @@ class Schema(BaseModel, metaclass=ResolverMetaclass):
             stacklevel=2,
         )
         return cls.json_schema()
+
+
+class ExpandSchema(Schema):
+    """
+    Schema for parsing ``?expand=field1,field2`` query parameters.
+
+    Used as a Query parameter in view functions. Automatically injects
+    ``request._expand_fields`` (a ``set`` of field names) so the response
+    serialization path can check which relations to expand.
+
+    Example::
+
+        from ninja import ExpandSchema, Query, Router
+
+        router = Router()
+
+        @router.get("/books", response=BookSchema)
+        def list_books(request, expand: ExpandSchema = Query(None)):
+            return Book.objects.all()
+    """
+
+    expand: str = ""
+
+    @model_validator(mode="after")
+    def _inject_expand_fields(self, info: ValidationInfo) -> "ExpandSchema":
+        request = info.context.get("request") if info.context else None
+        if request is not None:
+            if self.expand:
+                request._expand_fields = {
+                    field.strip() for field in self.expand.split(",") if field.strip()
+                }
+            else:
+                request._expand_fields = set()
+        return self
